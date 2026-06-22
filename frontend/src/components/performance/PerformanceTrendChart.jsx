@@ -4,49 +4,32 @@ import {
   LineElement, Title, Tooltip, Legend, Filler
 } from 'chart.js'
 import { Line } from 'react-chartjs-2'
-import { formatMs, hasEnoughData } from '../../lib/utils'
+import {
+  formatMs,
+  hasEnoughData,
+  PERCENTILE_META,
+  isExceedBaseline,
+  checkAllExceed,
+  buildExceedPointStyles,
+  getExceedSummary
+} from '../../lib/utils'
 import { EmptyDataState } from './Common'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler)
 
-const RT_LINES = [
-  { key: 'avgResponseTime', label: '平均响应 (ms)', color: '#3b82f6', dash: [], borderWidth: 2.5, radius: 4 },
-  { key: 'p50', label: 'P50 (ms)', color: '#10b981', dash: [3, 3], borderWidth: 1.5, radius: 3 },
-  { key: 'p90', label: 'P90 (ms)', color: '#0ea5e9', dash: [5, 3], borderWidth: 1.5, radius: 3 },
-  { key: 'p95', label: 'P95 (ms)', color: '#f59e0b', dash: [6, 4], borderWidth: 2, radius: 4 },
-  { key: 'p99', label: 'P99 (ms)', color: '#ef4444', dash: [], borderWidth: 2.5, radius: 5 }
-]
-
-function buildExceedPointStyles(trendData, baseline, lineKey, lineConfig) {
-  return trendData.map(d => {
-    const val = d[lineKey] || 0
-    const exceed = baseline > 0 && val > baseline
-    return {
-      pointRadius: exceed ? lineConfig.radius + 2 : 0,
-      pointBackgroundColor: exceed ? '#ef4444' : lineConfig.color,
-      pointBorderColor: exceed ? '#fff' : lineConfig.color,
-      pointBorderWidth: exceed ? 2 : 0,
-      pointHoverRadius: exceed ? lineConfig.radius + 4 : 3
-    }
-  })
+const RT_LINE_CONFIG = {
+  avgResponseTime: { dash: [], borderWidth: 2.5 },
+  p50: { dash: [3, 3], borderWidth: 1.5 },
+  p90: { dash: [5, 3], borderWidth: 1.5 },
+  p95: { dash: [6, 4], borderWidth: 2 },
+  p99: { dash: [], borderWidth: 2.5 }
 }
 
-function buildExceedBgFill(trendData, baseline) {
-  if (baseline <= 0) return null
-  let anyExceed = false
-  const data = trendData.map(d => {
-    const vals = RT_LINES.map(l => d[l.key] || 0)
-    const maxVal = Math.max(...vals)
-    if (maxVal > baseline) anyExceed = true
-    return Math.max(maxVal, baseline)
-  })
-  if (!anyExceed) return null
-  return data
-}
+const DEFAULT_VISIBLE = new Set(['avgResponseTime', 'p50', 'p95', 'p99'])
 
 export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, height = 300 }) {
   const [trend, setTrend] = useState({ data: [] })
-  const [visibleLines, setVisibleLines] = useState(new Set(['avgResponseTime', 'p50', 'p95', 'p99']))
+  const [visibleLines, setVisibleLines] = useState(DEFAULT_VISIBLE)
 
   React.useEffect(() => {
     let cancelled = false
@@ -63,114 +46,101 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
     return <EmptyDataState title="暂无趋势数据" message="检测数据不足，无法绘制趋势图，请稍后再试" />
   }
 
-  const exceedBaseline = (val) => baseline > 0 && val > baseline
+  const exceedInfo = React.useMemo(
+    () => (baseline > 0 ? checkAllExceed(trend.data, baseline) : null),
+    [trend.data, baseline]
+  )
 
-  const maxExceedInfo = React.useMemo(() => {
-    if (baseline <= 0) return null
-    const info = {}
-    for (const line of RT_LINES) {
-      const count = trend.data.filter(d => exceedBaseline(d[line.key] || 0)).length
-      if (count > 0) info[line.key] = count
+  const exceedSummary = React.useMemo(
+    () => getExceedSummary(exceedInfo),
+    [exceedInfo]
+  )
+
+  const hasAnyExceed = exceedSummary && exceedSummary.length > 0
+
+  const datasets = React.useMemo(() => {
+    const result = [
+      {
+        label: '可用率 (%)',
+        data: trend.data.map(d => d.availability),
+        borderColor: '#6366f1',
+        backgroundColor: '#6366f122',
+        yAxisID: 'y',
+        fill: true,
+        tension: 0.3,
+        pointRadius: 0,
+        borderWidth: 2,
+        order: 10
+      }
+    ]
+
+    for (const [key, meta] of Object.entries(PERCENTILE_META)) {
+      if (!visibleLines.has(key)) continue
+      const config = RT_LINE_CONFIG[key] || { dash: [], borderWidth: 2 }
+      const styles = buildExceedPointStyles(trend.data, baseline, key)
+
+      result.push({
+        key,
+        label: `${meta.label} (${meta.unit})`,
+        data: trend.data.map(d => d[key] || 0),
+        borderColor: meta.color,
+        backgroundColor: 'transparent',
+        yAxisID: 'y1',
+        borderDash: config.dash,
+        borderWidth: config.borderWidth,
+        tension: 0.3,
+        pointRadius: styles.map(s => s.pointRadius),
+        pointBackgroundColor: styles.map(s => s.pointBackgroundColor),
+        pointBorderColor: styles.map(s => s.pointBorderColor),
+        pointBorderWidth: styles.map(s => s.pointBorderWidth),
+        pointHoverRadius: styles.map(s => s.pointHoverRadius),
+        order: 30
+      })
     }
-    return Object.keys(info).length > 0 ? info : null
-  }, [trend.data, baseline])
 
-  const exceedBgData = buildExceedBgFill(trend.data, baseline)
-
-  const datasets = [
-    {
-      label: '可用率 (%)',
-      data: trend.data.map(d => d.availability),
-      borderColor: '#6366f1',
-      backgroundColor: '#6366f122',
-      yAxisID: 'y',
-      fill: true,
-      tension: 0.3,
-      pointRadius: 0,
-      borderWidth: 2,
-      order: 10
-    }
-  ]
-
-  if (exceedBgData && baseline > 0) {
-    datasets.push({
-      label: '超限区域',
-      data: Array(trend.data.length).fill(baseline),
-      borderColor: 'transparent',
-      backgroundColor: 'rgba(239, 68, 68, 0.1)',
-      yAxisID: 'y1',
-      fill: '+1',
-      pointRadius: 0,
-      borderWidth: 0,
-      order: 20
-    })
-    datasets.push({
-      label: '_exceedTop',
-      data: exceedBgData,
-      borderColor: 'transparent',
-      backgroundColor: 'transparent',
-      yAxisID: 'y1',
-      pointRadius: 0,
-      borderWidth: 0,
-      order: 21
-    })
-  }
-
-  for (const line of RT_LINES) {
-    if (!visibleLines.has(line.key)) continue
-
-    const styles = buildExceedPointStyles(trend.data, baseline, line.key, line)
-    datasets.push({
-      label: line.label,
-      data: trend.data.map(d => d[line.key] || 0),
-      borderColor: line.color,
-      backgroundColor: 'transparent',
-      yAxisID: 'y1',
-      borderDash: line.dash,
-      borderWidth: line.borderWidth,
-      tension: 0.3,
-      pointRadius: styles.map(s => s.pointRadius),
-      pointBackgroundColor: styles.map(s => s.pointBackgroundColor),
-      pointBorderColor: styles.map(s => s.pointBorderColor),
-      pointBorderWidth: styles.map(s => s.pointBorderWidth),
-      pointHoverRadius: styles.map(s => s.pointHoverRadius),
-      order: 30
-    })
-  }
+    return result
+  }, [trend.data, baseline, visibleLines])
 
   const lineData = {
     labels: trend.data.map(d => d.timestamp),
     datasets
   }
 
-  const plugins = []
-  if (baseline > 0) {
-    plugins.push({
-      id: 'baselineHorizontal',
-      afterDraw: (chart) => {
-        const { ctx, chartArea: { left, right, top, bottom }, scales: { y1 } } = chart
-        if (!y1) return
-        const yPos = y1.getPixelForValue(baseline)
-        if (yPos < top || yPos > bottom) return
-        ctx.save()
-        ctx.beginPath()
-        ctx.moveTo(left, yPos)
-        ctx.lineTo(right, yPos)
-        ctx.strokeStyle = '#8b5cf6'
-        ctx.lineWidth = 2
-        ctx.setLineDash([8, 4])
-        ctx.stroke()
-        ctx.fillStyle = '#8b5cf6'
-        ctx.font = 'bold 11px sans-serif'
-        ctx.fillRect(left, yPos - 12, 130, 18)
-        ctx.fillStyle = '#fff'
-        ctx.fillText(`📏 基线: ${formatMs(baseline)}`, left + 6, yPos + 1)
-        ctx.restore()
-      }
-    })
-  }
+  const plugins = React.useMemo(() => {
+    const result = []
+    if (baseline > 0) {
+      result.push({
+        id: 'baselineHorizontal',
+        afterDraw: (chart) => {
+          const { ctx, chartArea: { left, right, top, bottom }, scales: { y1 } } = chart
+          if (!y1) return
+          const yPos = y1.getPixelForValue(baseline)
+          if (yPos < top || yPos > bottom) return
 
-  const lineOptions = {
+          ctx.save()
+          ctx.beginPath()
+          ctx.moveTo(left, yPos)
+          ctx.lineTo(right, yPos)
+          ctx.strokeStyle = '#8b5cf6'
+          ctx.lineWidth = 2
+          ctx.setLineDash([8, 4])
+          ctx.stroke()
+
+          ctx.fillStyle = '#8b5cf6'
+          ctx.font = 'bold 11px sans-serif'
+          const text = `📏 基线: ${formatMs(baseline)}`
+          const textWidth = ctx.measureText(text).width + 12
+          ctx.fillRect(left, yPos - 12, textWidth, 18)
+          ctx.fillStyle = '#ffffff'
+          ctx.fillText(text, left + 6, yPos + 1)
+          ctx.restore()
+        }
+      })
+    }
+    return result
+  }, [baseline])
+
+  const lineOptions = React.useMemo(() => ({
     responsive: true,
     maintainAspectRatio: false,
     interaction: { mode: 'index', intersect: false },
@@ -179,20 +149,24 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
         position: 'top',
         labels: {
           font: { size: 11 },
-          filter: (item) => !item.text.startsWith('_') && item.text !== '超限区域'
+          filter: (item) => {
+            const ds = lineData.datasets[item.datasetIndex]
+            return ds && !ds.label?.startsWith('_')
+          }
         },
         onClick: (e, legendItem, legend) => {
-          const text = legendItem.text
-          const match = RT_LINES.find(l => text.startsWith(l.label.split(' ')[0]))
-          if (match) {
+          const ds = lineData.datasets[legendItem.datasetIndex]
+          if (ds && ds.key && PERCENTILE_META[ds.key]) {
             const newSet = new Set(visibleLines)
-            if (newSet.has(match.key)) newSet.delete(match.key)
-            else newSet.add(match.key)
+            if (newSet.has(ds.key)) newSet.delete(ds.key)
+            else newSet.add(ds.key)
             setVisibleLines(newSet)
           } else {
             const ci = legend.chart
-            const index = legendItem.datasetIndex
-            ci.setDatasetVisibility(index, !ci.isDatasetVisible(index))
+            ci.setDatasetVisibility(
+              legendItem.datasetIndex,
+              !ci.isDatasetVisible(legendItem.datasetIndex)
+            )
             ci.update()
           }
         }
@@ -204,25 +178,28 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
             const d = trend.data[idx]
             if (!d) return ''
             const parts = [d.timestamp]
-            if (baseline > 0) {
-              const anyExceed = RT_LINES.some(l => exceedBaseline(d[l.key] || 0))
-              if (anyExceed) parts.push('⚠️ 检测到基线超限')
+            if (exceedInfo) {
+              const exceededKeys = Object.keys(exceedInfo).filter(
+                k => exceedInfo[k].points.some(p => p.timestamp === d.timestamp)
+              )
+              if (exceededKeys.length > 0) {
+                parts.push(`⚠️ ${exceededKeys.map(k => PERCENTILE_META[k]?.shortLabel || k).join('/')} 超基线`)
+              }
             }
             return parts.join('  ')
           },
           label: (ctx) => {
             const raw = ctx.raw || 0
             const label = ctx.dataset.label || ''
-            if (label === '超限区域' || label.startsWith('_')) return null
+            const ds = lineData.datasets[ctx.datasetIndex]
+
             let suffix = ''
-            for (const line of RT_LINES) {
-              if (label.startsWith(line.label.split(' ')[0])) {
-                if (exceedBaseline(raw)) {
-                  suffix = '  ⚠️ 超基线'
-                }
-                break
+            if (ds && ds.key && PERCENTILE_META[ds.key]) {
+              if (isExceedBaseline(raw, baseline)) {
+                suffix = '  ⚠️ 超基线'
               }
             }
+
             if (label.includes('可用率')) {
               return `${label}: ${raw.toFixed(2)}%`
             }
@@ -233,6 +210,9 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
             const d = trend.data[idx]
             if (d) {
               const lines = [`检测次数: ${d.checks || 0}`]
+              if (baseline > 0) {
+                lines.push(`基线阈值: ${formatMs(baseline)}`)
+              }
               return lines.join('\n')
             }
             return ''
@@ -256,68 +236,93 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
         ticks: { maxTicksLimit: 12, font: { size: 10 } }
       }
     }
-  }
+  }), [trend.data, baseline, visibleLines, exceedInfo, lineData.datasets])
 
   return (
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
         <div style={{ fontSize: 14, fontWeight: 600, color: '#1f2937' }}>性能趋势分析</div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {baseline > 0 && maxExceedInfo && (
-            <div style={{
-              fontSize: 11,
-              color: '#fff',
-              background: '#dc2626',
-              padding: '4px 10px',
-              borderRadius: 999,
-              fontWeight: 600
-            }}>
-              ⚠️ 基线超限: {
-                Object.entries(maxExceedInfo)
-                  .map(([k, v]) => `${RT_LINES.find(l => l.key === k)?.label.split(' ')[0] || k} ${v}次`)
-                  .join(' · ')
-              }
-            </div>
-          )}
-          {baseline > 0 && !maxExceedInfo && (
-            <div style={{
-              fontSize: 11,
-              color: '#065f46',
-              background: '#d1fae5',
-              padding: '4px 10px',
-              borderRadius: 999,
-              fontWeight: 600
-            }}>
-              ✓ 所有指标均在基线范围内
-            </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          {baseline > 0 && (
+            <>
+              {hasAnyExceed ? (
+                <div style={{
+                  fontSize: 11,
+                  color: '#ffffff',
+                  background: '#dc2626',
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontWeight: 600
+                }}>
+                  ⚠️ 基线超限: {exceedSummary.join(' · ')}
+                </div>
+              ) : (
+                <div style={{
+                  fontSize: 11,
+                  color: '#065f46',
+                  background: '#d1fae5',
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontWeight: 600
+                }}>
+                  ✓ 所有指标均在基线范围内
+                </div>
+              )}
+            </>
           )}
           <div style={{ display: 'flex', gap: 4, fontSize: 11 }}>
-            {RT_LINES.map(l => (
+            {Object.entries(PERCENTILE_META).map(([key, meta]) => (
               <button
-                key={l.key}
+                key={key}
                 onClick={() => {
                   const newSet = new Set(visibleLines)
-                  if (newSet.has(l.key)) newSet.delete(l.key)
-                  else newSet.add(l.key)
+                  if (newSet.has(key)) newSet.delete(key)
+                  else newSet.add(key)
                   setVisibleLines(newSet)
                 }}
                 style={{
                   padding: '3px 8px',
                   borderRadius: 4,
-                  border: `1px solid ${visibleLines.has(l.key) ? l.color : '#d1d5db'}`,
-                  background: visibleLines.has(l.key) ? `${l.color}11` : '#f9fafb',
-                  color: visibleLines.has(l.key) ? l.color : '#6b7280',
+                  border: `1px solid ${visibleLines.has(key) ? meta.color : '#d1d5db'}`,
+                  background: visibleLines.has(key) ? `${meta.color}11` : '#f9fafb',
+                  color: visibleLines.has(key) ? meta.color : '#6b7280',
                   cursor: 'pointer',
                   fontSize: 11,
-                  fontWeight: 500
+                  fontWeight: 500,
+                  position: 'relative'
                 }}
+                title={`${meta.label} - 点击${visibleLines.has(key) ? '隐藏' : '显示'}`}
               >
-                {l.label.split(' ')[0]}
+                {exceedInfo?.[key]?.hasExceed && (
+                  <span style={{
+                    position: 'absolute',
+                    top: -3,
+                    right: -3,
+                    width: 8,
+                    height: 8,
+                    background: '#ef4444',
+                    borderRadius: '50%',
+                    border: '1px solid #fff'
+                  }} />
+                )}
+                {meta.shortLabel}
               </button>
             ))}
           </div>
         </div>
       </div>
+      {baseline > 0 && hasAnyExceed && (
+        <div style={{
+          fontSize: 11,
+          color: '#92400e',
+          background: '#fef3c7',
+          padding: '6px 12px',
+          borderRadius: 6,
+          marginBottom: 12
+        }}>
+          💡 红色圆点标记表示对应指标在该时点超出基线阈值，鼠标悬停可查看具体数值
+        </div>
+      )}
       <div style={{ height }}>
         <Line data={lineData} options={{ ...lineOptions, plugins }} />
       </div>

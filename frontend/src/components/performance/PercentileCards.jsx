@@ -1,12 +1,12 @@
 import React from 'react'
-import { formatMs, getResponseTimeLevel, getResponseTimeColor } from '../../lib/utils'
+import { formatMs, getResponseTimeLevel, getResponseTimeColor, isExceedBaseline } from '../../lib/utils'
 
 function PercentileCard({ label, value, description, highlight = false, baseline = 0 }) {
-  const level = baseline > 0 && value > baseline
+  const exceed = isExceedBaseline(value, baseline)
+  const level = exceed
     ? 'danger'
     : getResponseTimeLevel(value)
   const color = getResponseTimeColor(level)
-  const exceed = baseline > 0 && value > baseline
 
   return (
     <div style={{

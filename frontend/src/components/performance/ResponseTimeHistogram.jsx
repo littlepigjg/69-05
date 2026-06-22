@@ -4,7 +4,7 @@ import {
   Title, Tooltip, Legend, BarElement
 } from 'chart.js'
 import { Bar } from 'react-chartjs-2'
-import { getResponseTimeLevel, getResponseTimeColor, formatMs } from '../../lib/utils'
+import { getResponseTimeLevel, getResponseTimeColor, formatMs, isExceedBaseline } from '../../lib/utils'
 import { EmptyDataState } from './Common'
 
 ChartJS.register(CategoryScale, LinearScale, Title, Tooltip, Legend, BarElement)

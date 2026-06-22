@@ -110,3 +110,62 @@ export function hasEnoughData(data, minPoints = 5) {
   }
   return !!data && (data.rawDataPoints > minPoints || data.count > minPoints)
 }
+
+export const PERCENTILE_KEYS = Object.freeze(['avgResponseTime', 'p50', 'p90', 'p95', 'p99'])
+
+export const PERCENTILE_META = Object.freeze({
+  avgResponseTime: { label: '平均响应', shortLabel: '平均', color: '#3b82f6', unit: 'ms', weight: 1 },
+  p50: { label: 'P50', shortLabel: 'P50', color: '#10b981', unit: 'ms', weight: 2 },
+  p90: { label: 'P90', shortLabel: 'P90', color: '#0ea5e9', unit: 'ms', weight: 3 },
+  p95: { label: 'P95', shortLabel: 'P95', color: '#f59e0b', unit: 'ms', weight: 4 },
+  p99: { label: 'P99', shortLabel: 'P99', color: '#ef4444', unit: 'ms', weight: 5 }
+})
+
+export function isExceedBaseline(value, baseline) {
+  if (baseline == null || baseline <= 0) return false
+  if (value == null || value <= 0) return false
+  return value > baseline
+}
+
+export function checkAllExceed(trendData, baseline, keys = PERCENTILE_KEYS) {
+  const result = {}
+  for (const key of keys) {
+    const meta = PERCENTILE_META[key]
+    if (!meta) continue
+    const points = trendData.filter(d => isExceedBaseline(d[key], baseline))
+    result[key] = {
+      key,
+      meta,
+      count: points.length,
+      hasExceed: points.length > 0,
+      points
+    }
+  }
+  return result
+}
+
+export function buildExceedPointStyles(trendData, baseline, key) {
+  const meta = PERCENTILE_META[key] || { color: '#ef4444' }
+  return trendData.map(d => {
+    const val = d[key] || 0
+    const exceed = isExceedBaseline(val, baseline)
+    const baseRadius = meta.weight || 3
+    return {
+      pointRadius: exceed ? baseRadius + 2 : 0,
+      pointBackgroundColor: exceed ? '#ef4444' : meta.color,
+      pointBorderColor: exceed ? '#ffffff' : meta.color,
+      pointBorderWidth: exceed ? 2 : 0,
+      pointHoverRadius: exceed ? baseRadius + 4 : 3,
+      exceed
+    }
+  })
+}
+
+export function getExceedSummary(exceedInfo) {
+  if (!exceedInfo) return null
+  const items = Object.values(exceedInfo).filter(x => x.hasExceed)
+  if (items.length === 0) return null
+  return items
+    .sort((a, b) => (b.meta.weight || 0) - (a.meta.weight || 0))
+    .map(x => `${x.meta.shortLabel} ${x.count}次`)
+}
