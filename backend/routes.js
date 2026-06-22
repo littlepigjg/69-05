@@ -129,6 +129,34 @@ router.get('/services/:id/trend', async (req, res) => {
   }
 });
 
+router.get('/services/:id/trend-detailed', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const hours = parseInt(req.query.hours, 10) || 24;
+    const svc = await storage.services.getById(id);
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    const data = await status.getTrendDataDetailed(id, hours);
+    res.json({ serviceId: id, hours, data });
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+router.get('/services/:id/performance', async (req, res) => {
+  try {
+    const id = req.params.id;
+    const hours = parseInt(req.query.hours, 10) || 24;
+    const svc = await storage.services.getById(id);
+    if (!svc) return res.status(404).json({ error: 'Service not found' });
+    const data = await status.getPerformanceAnalysis(id, hours);
+    res.json(data);
+  } catch (e) {
+    console.error(e);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 router.get('/services/:id/results', async (req, res) => {
   try {
     const id = req.params.id;

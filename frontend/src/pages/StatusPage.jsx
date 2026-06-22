@@ -1,11 +1,19 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../App.jsx'
 import StatusBadge from '../components/StatusBadge.jsx'
 import Modal from '../components/Modal.jsx'
 import MiniAvailabilityBars from '../components/MiniAvailabilityBars.jsx'
-import { AvailabilityTrendChart, HourSelector } from '../components/Charts.jsx'
-import { formatRelativeTime } from '../lib/utils'
+import { AvailabilityTrendChart } from '../components/Charts.jsx'
+import {
+  PercentileCards,
+  ResponseTimeHistogram,
+  PerformanceTrendChart,
+  BaselineSettings,
+  TimeRangeSelector,
+  EmptyDataState
+} from '../components/PerformanceCharts.jsx'
+import { formatRelativeTime, formatMs, hasEnoughData } from '../lib/utils'
 
 function ServiceCard({ service, onClick, selected }) {
   const statusColor = {
@@ -64,19 +72,62 @@ function ServiceCard({ service, onClick, selected }) {
 
 function ServiceDetailPanel({ service, onClose }) {
   const [hours, setHours] = useState(24)
+  const [baseline, setBaseline] = useState(0)
+  const [performanceData, setPerformanceData] = useState(null)
+  const [loading, setLoading] = useState(false)
+
+  useEffect(() => {
+    if (!service) return
+    setLoading(true)
+    let cancelled = false
+    fetch(`/api/services/${service.id}/performance?hours=${hours}`)
+      .then(r => r.json())
+      .then(d => {
+        if (!cancelled) {
+          setPerformanceData(d)
+          setLoading(false)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => { cancelled = true }
+  }, [service?.id, hours])
 
   if (!service) return null
 
+  const summary = service.summary || {}
+  const hasPerformance = performanceData && performanceData.rawDataPoints > 0
+
   return (
-    <Modal title={`${service.name} - 详情`} onClose={onClose} width={960}>
+    <Modal title={`${service.name} - 性能深度分析`} onClose={onClose} width={1080}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 20 }}>
-        <StatusBadge status={service.summary?.status} size="lg" />
+        <StatusBadge status={summary.status} size="lg" />
+        <div>
+          <div style={{ fontSize: 13, color: '#6b7280' }}>
+            可用率: <b style={{ color: summary.availability >= 99 ? '#059669' : summary.availability >= 95 ? '#d97706' : '#dc2626' }}>{summary.availability?.toFixed(2)}%</b>
+            {' · '}平均响应: <b style={{ color: '#4f46e5' }}>{summary.avgResponseTime || 0}ms</b>
+          </div>
+          {summary.lastCheck && (
+            <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 2 }}>
+              上次检测: {formatRelativeTime(summary.lastCheck)}
+            </div>
+          )}
+        </div>
         <div style={{ flex: 1 }} />
+        {hasPerformance && performanceData.excludedMaintenance > 0 && (
+          <div style={{
+            fontSize: 11, color: '#92400e', background: '#fef3c7',
+            padding: '4px 10px', borderRadius: 999
+          }}>
+            已排除 {performanceData.excludedMaintenance} 条维护时段数据
+          </div>
+        )}
       </div>
 
       <div style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
         gap: 12,
         marginBottom: 24
       }}>
@@ -93,18 +144,68 @@ function ServiceDetailPanel({ service, onClose }) {
         <StatBox label="检测间隔" value={`${service.interval_seconds}秒`} />
         <StatBox label="超时时间" value={`${service.timeout_ms}ms`} />
         <StatBox
-          label="检测次数"
-          value={`${service.summary?.successfulChecks || 0}/${service.summary?.totalChecks || 0}`}
+          label="检测成功/总数"
+          value={`${summary.successfulChecks || 0}/${summary.totalChecks || 0}`}
         />
       </div>
 
-      <div style={{ marginBottom: 16 }}>
-        <HourSelector value={hours} onChange={setHours} />
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
+        <div>
+          <div style={{ fontSize: 12, color: '#6b7280', marginBottom: 6 }}>分析时间范围</div>
+          <TimeRangeSelector value={hours} onChange={setHours} />
+        </div>
       </div>
 
-      <AvailabilityTrendChart serviceId={service.id} hours={hours} />
+      <BaselineSettings value={baseline} onChange={setBaseline} defaultBaseline={service.timeout_ms ? Math.min(service.timeout_ms, 500) : 500} />
 
-      {service.summary?.error_message && (
+      {loading ? (
+        <EmptyDataState title="加载中..." message="正在获取性能分析数据..." />
+      ) : hasPerformance ? (
+        <>
+          <div style={{ marginBottom: 24 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#1f2937', marginBottom: 12 }}>
+              响应时间百分位指标
+            </div>
+            <PercentileCards percentiles={performanceData.percentiles} />
+            {performanceData.percentiles.count > 0 && (
+              <div style={{ fontSize: 12, color: '#6b7280', marginTop: -8 }}>
+                共分析 {performanceData.percentiles.count} 个有效检测样本
+              </div>
+            )}
+          </div>
+
+          <div style={{ marginBottom: 24 }}>
+            <PerformanceTrendChart
+              serviceId={service.id}
+              hours={hours}
+              baseline={baseline}
+              height={320}
+            />
+          </div>
+
+          <div style={{ marginBottom: 24 }}>
+            <ResponseTimeHistogram
+              histogram={performanceData.histogram}
+              baseline={baseline}
+              height={280}
+            />
+          </div>
+
+          <div style={{ marginBottom: 24 }}>
+            <div style={{ fontSize: 14, fontWeight: 600, color: '#1f2937', marginBottom: 12 }}>
+              历史可用率趋势
+            </div>
+            <AvailabilityTrendChart serviceId={service.id} hours={hours} height={240} />
+          </div>
+        </>
+      ) : (
+        <EmptyDataState
+          title="暂无足够性能数据"
+          message={`服务正在积累检测数据中，通常需要 5-10 分钟后可以生成完整的性能分析报告。当前时间段内有效检测点不足。`}
+        />
+      )}
+
+      {summary.error_message && (
         <div style={{
           marginTop: 16, padding: 12,
           background: '#fef2f2', borderRadius: 8, border: '1px solid #fecaca'
@@ -116,7 +217,7 @@ function ServiceDetailPanel({ service, onClose }) {
             fontSize: 13, color: '#7f1d1d',
             fontFamily: 'monospace', wordBreak: 'break-all'
           }}>
-            {service.summary.error_message}
+            {summary.error_message}
           </div>
         </div>
       )}

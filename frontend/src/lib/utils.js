@@ -50,3 +50,63 @@ export function getStatusMeta(status) {
   }
   return map[status] || map.unknown
 }
+
+export function calcPercentile(sortedValues, percentile) {
+  if (!sortedValues || sortedValues.length === 0) return 0
+  const index = (percentile / 100) * (sortedValues.length - 1)
+  const lower = Math.floor(index)
+  const upper = Math.ceil(index)
+  if (lower === upper) return sortedValues[lower]
+  const weight = index - lower
+  return sortedValues[lower] * (1 - weight) + sortedValues[upper] * weight
+}
+
+export function calcPercentiles(values) {
+  if (!values || values.length === 0) {
+    return { p50: 0, p90: 0, p95: 0, p99: 0, min: 0, max: 0, avg: 0, count: 0 }
+  }
+  const sorted = [...values].sort((a, b) => a - b)
+  const sum = sorted.reduce((a, b) => a + b, 0)
+  return {
+    p50: Math.round(calcPercentile(sorted, 50)),
+    p90: Math.round(calcPercentile(sorted, 90)),
+    p95: Math.round(calcPercentile(sorted, 95)),
+    p99: Math.round(calcPercentile(sorted, 99)),
+    min: sorted[0],
+    max: sorted[sorted.length - 1],
+    avg: Math.round(sum / sorted.length),
+    count: sorted.length
+  }
+}
+
+export function getResponseTimeLevel(ms, thresholds = { warn: 500, danger: 1000 }) {
+  if (!ms || ms <= 0) return 'none'
+  if (ms >= thresholds.danger) return 'danger'
+  if (ms >= thresholds.warn) return 'warn'
+  return 'good'
+}
+
+export function getResponseTimeColor(level) {
+  const map = {
+    good: '#10b981',
+    warn: '#f59e0b',
+    danger: '#ef4444',
+    none: '#9ca3af'
+  }
+  return map[level] || map.none
+}
+
+export function formatMs(ms) {
+  if (!ms && ms !== 0) return '-'
+  if (ms >= 1000) return `${(ms / 1000).toFixed(2)}s`
+  return `${Math.round(ms)}ms`
+}
+
+export function hasEnoughData(data, minPoints = 5) {
+  if (!data) return false
+  if (Array.isArray(data)) {
+    const valid = data.filter(d => d && (d.checks > 0 || d.count > 0))
+    return valid.length >= minPoints
+  }
+  return !!data && (data.rawDataPoints > minPoints || data.count > minPoints)
+}
