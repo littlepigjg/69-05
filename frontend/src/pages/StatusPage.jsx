@@ -12,7 +12,7 @@ import {
   BaselineSettings,
   TimeRangeSelector,
   EmptyDataState
-} from '../components/PerformanceCharts.jsx'
+} from '../components/performance'
 import { formatRelativeTime, formatMs, hasEnoughData } from '../lib/utils'
 
 function ServiceCard({ service, onClick, selected }) {
@@ -166,7 +166,7 @@ function ServiceDetailPanel({ service, onClose }) {
             <div style={{ fontSize: 14, fontWeight: 600, color: '#1f2937', marginBottom: 12 }}>
               响应时间百分位指标
             </div>
-            <PercentileCards percentiles={performanceData.percentiles} />
+            <PercentileCards percentiles={performanceData.percentiles} baseline={baseline} />
             {performanceData.percentiles.count > 0 && (
               <div style={{ fontSize: 12, color: '#6b7280', marginTop: -8 }}>
                 共分析 {performanceData.percentiles.count} 个有效检测样本
