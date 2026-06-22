@@ -18,11 +18,11 @@ import { EmptyDataState } from './Common'
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler)
 
 const RT_LINE_CONFIG = {
-  avgResponseTime: { dash: [], borderWidth: 2.5 },
-  p50: { dash: [3, 3], borderWidth: 1.5 },
-  p90: { dash: [5, 3], borderWidth: 1.5 },
-  p95: { dash: [6, 4], borderWidth: 2 },
-  p99: { dash: [], borderWidth: 2.5 }
+  avgResponseTime: { dash: [], borderWidth: 2.5, fillOpacity: 0.08 },
+  p50: { dash: [3, 3], borderWidth: 1.5, fillOpacity: 0.05 },
+  p90: { dash: [5, 3], borderWidth: 1.5, fillOpacity: 0.07 },
+  p95: { dash: [6, 4], borderWidth: 2, fillOpacity: 0.1 },
+  p99: { dash: [], borderWidth: 2.5, fillOpacity: 0.15 }
 }
 
 const DEFAULT_VISIBLE = new Set(['avgResponseTime', 'p50', 'p95', 'p99'])
@@ -74,10 +74,36 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
       }
     ]
 
+    const fillEntries = []
     for (const [key, meta] of Object.entries(PERCENTILE_META)) {
       if (!visibleLines.has(key)) continue
-      const config = RT_LINE_CONFIG[key] || { dash: [], borderWidth: 2 }
+      const config = RT_LINE_CONFIG[key] || { dash: [], borderWidth: 2, fillOpacity: 0.1 }
       const styles = buildExceedPointStyles(trend.data, baseline, key)
+      const hasAnyExceed = styles.some(s => s.exceed)
+
+      if (baseline > 0 && hasAnyExceed) {
+        const alpha = Math.round((config.fillOpacity || 0.1) * 255).toString(16).padStart(2, '0')
+        const fillColor = `${meta.color}${alpha}`
+
+        const fillData = trend.data.map(d => {
+          const val = d[key] || 0
+          return isExceedBaseline(val, baseline) ? val : null
+        })
+
+        fillEntries.push({
+          key: `_fill_${key}`,
+          label: `_fill_${meta.label}`,
+          data: fillData,
+          borderColor: 'transparent',
+          backgroundColor: fillColor,
+          yAxisID: 'y1',
+          fill: { value: baseline },
+          pointRadius: 0,
+          borderWidth: 0,
+          tension: 0.3,
+          order: 20 + (meta.weight || 0)
+        })
+      }
 
       result.push({
         key,
@@ -94,11 +120,11 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
         pointBorderColor: styles.map(s => s.pointBorderColor),
         pointBorderWidth: styles.map(s => s.pointBorderWidth),
         pointHoverRadius: styles.map(s => s.pointHoverRadius),
-        order: 30
+        order: 50 + (meta.weight || 0)
       })
     }
 
-    return result
+    return [...result, ...fillEntries]
   }, [trend.data, baseline, visibleLines])
 
   const lineData = {
@@ -163,10 +189,13 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
             setVisibleLines(newSet)
           } else {
             const ci = legend.chart
-            ci.setDatasetVisibility(
-              legendItem.datasetIndex,
-              !ci.isDatasetVisible(legendItem.datasetIndex)
-            )
+            const targetKey = ds?.key
+            lineData.datasets.forEach((d, i) => {
+              if (targetKey && (d.key === targetKey || d.key === `_fill_${targetKey}`)) {
+                const newVisible = !ci.isDatasetVisible(legendItem.datasetIndex)
+                ci.setDatasetVisibility(i, newVisible)
+              }
+            })
             ci.update()
           }
         }
@@ -192,6 +221,9 @@ export function PerformanceTrendChart({ serviceId, hours = 24, baseline = 0, hei
             const raw = ctx.raw || 0
             const label = ctx.dataset.label || ''
             const ds = lineData.datasets[ctx.datasetIndex]
+
+            if (label.startsWith('_fill_') || ds?.key?.startsWith('_fill_')) return null
+            if (raw === null || raw === undefined) return null
 
             let suffix = ''
             if (ds && ds.key && PERCENTILE_META[ds.key]) {
